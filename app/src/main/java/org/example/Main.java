@@ -27,6 +27,7 @@ import com.jme3.bullet.util.CollisionShapeFactory;
 import com.jme3.bullet.collision.shapes.CollisionShape;
 import com.jme3.math.Matrix3f;
 import com.jme3.math.Quaternion;
+import com.jme3.bullet.BulletAppState.ThreadingType;
 
 public class Main extends SimpleApplication implements ActionListener {
     private BulletAppState bulletAppState;
@@ -99,6 +100,7 @@ public class Main extends SimpleApplication implements ActionListener {
 
         // 1. Inizializzazione fisica Bullet
         bulletAppState = new BulletAppState();
+        bulletAppState.setThreadingType(BulletAppState.ThreadingType.PARALLEL);
         //bulletAppState.setDebugEnabled(true);
         stateManager.attach(bulletAppState);
 
@@ -124,7 +126,7 @@ public class Main extends SimpleApplication implements ActionListener {
         // 2. Calcola la mezza dimensione (extent) per la box fisica
         // Riduciamo leggermente le dimensioni (es. * 0.85f) per evitare che il bordo
         // inferiore tocchi terra
-        Vector3f extents = bounds.getExtent(null).multLocal(0.85f, 0.5f, 0.85f);
+        Vector3f extents = bounds.getExtent(null).multLocal(0.80f, 0.5f, 0.85f);
         BoxCollisionShape boxShape = new BoxCollisionShape(extents);
 
         // 3. Calcola l'offset dinamico: sposta il centro della hitbox verso l'alto
@@ -137,6 +139,21 @@ public class Main extends SimpleApplication implements ActionListener {
         // 4. Assegna il control
         vehicle = new VehicleControl(carShape, 1265f);
         carModel.addControl(vehicle);
+
+        carModel.addControl(new com.jme3.scene.control.AbstractControl() {
+            @Override
+            protected void controlUpdate(float tpf) {
+                Vector3f p = spatial.getLocalTranslation();
+                Quaternion q = spatial.getLocalRotation();
+                cam.setLocation(p.add(q.mult(horizonOffset)));
+                cam.setRotation(q.mult(new Quaternion().fromAngleAxis(FastMath.DEG_TO_RAD * 18f, Vector3f.UNIT_X)));
+            }
+
+            @Override
+            protected void controlRender(com.jme3.renderer.RenderManager rm, com.jme3.renderer.ViewPort vp) {
+            }
+        });
+
         bulletAppState.getPhysicsSpace().add(vehicle);
 
         // setup delle sospensioni
@@ -173,37 +190,22 @@ public class Main extends SimpleApplication implements ActionListener {
         vehicle.addWheel(wheelRR, connectionRR,
                 wheelDirection, wheelAxle, restLength, radius, false);
 
-        // 6. Pavimento fisico per sostenere la vettura
-        // Geometry floorGeo = new Geometry("Floor", new Box(50f, 0.1f, 50f));
-        // Material floorMat = new Material(assetManager, "Common/MatDefs/Misc/Unshaded.j3md");
-        // floorMat.setColor("Color", ColorRGBA.Gray);
-        // floorGeo.setMaterial(floorMat);
-        // floorGeo.setLocalTranslation(0, -1.5f, 0); // Un po' sotto l'origine
-        // rootNode.attachChild(floorGeo);
-
-        // S
-
-        // RigidBodyControl floorPhysics = new RigidBodyControl(0.0f);
-        // floorGeo.addControl(floorPhysics);
-        // bulletAppState.getPhysicsSpace().add(floorPhysics);
-
-
         Spatial trackSpatial = assetManager.loadModel("Models/source/monza2020.glb");
 
-        // trackSpatial.setLocalScale(1.0f); 
-        //trackSpatial.setLocalTranslation(Vector3f.ZERO);
-        
+        // Nel caso in cui il tracciato avesse una scala sproporzionata alla macchina
+        // trackSpatial.setLocalScale(1.0f);
+        // trackSpatial.setLocalTranslation(Vector3f.ZERO);
+
         CollisionShape trackPhysicsShape = CollisionShapeFactory.createMeshShape((com.jme3.scene.Node) trackSpatial);
 
         RigidBodyControl trackPhysicsNode = new RigidBodyControl(trackPhysicsShape, 0.0f);
-        
+
         // 5. Associa la fisica al modello visivo
         trackSpatial.addControl(trackPhysicsNode);
 
         // 6. Attacca il tracciato al mondo visivo (Scenegraph) e al mondo fisico
         rootNode.attachChild(trackSpatial);
         bulletAppState.getPhysicsSpace().add(trackPhysicsNode);
-
 
         // 7. Sfondo e Illuminazione
         viewPort.setBackgroundColor(ColorRGBA.Cyan);
@@ -236,39 +238,32 @@ public class Main extends SimpleApplication implements ActionListener {
                     "Velocita: %.1f km/h | Pos: X=%.2f Y=%.2f Z=%.2f | Sterzo: %.2f",
                     speedKmH, pos.x, pos.y, pos.z, steeringValue));
 
-            // Posiziona la cam dietro l'auto
-            Vector3f worldCamPos = carModel.localToWorld(horizonOffset, null);
-            cam.setLocation(worldCamPos);
-
-            // Inclinazione leggera verso il basso (circa 8 gradi)
-            Quaternion pitch = new Quaternion().fromAngleAxis(
-                    com.jme3.math.FastMath.DEG_TO_RAD * 18f,
-                    Vector3f.UNIT_X);
-
-            cam.setRotation(carModel.getWorldRotation().mult(pitch));
-
             float targetSteer = 0f;
-            if (left)
+            if (left && !right)
                 targetSteer += maxSteerAngle;
-            if (right)
+            if (right && !left)
                 targetSteer -= maxSteerAngle;
 
             // 2. Transizione morbida verso il valore target
             if (targetSteer != 0f) {
                 // Quando premi il tasto, sterza gradualmente verso targetSteer
-                currentSteer = FastMath.interpolateLinear((steerSpeed*20f)/speedKmH * tpf, currentSteer, targetSteer);
+                currentSteer = FastMath.interpolateLinear((steerSpeed * 20f) / speedKmH * tpf, currentSteer,
+                        targetSteer);
             } else {
                 // Quando rilasci i tasti, fai riallineare gradualmente le ruote al centro (0f)
                 currentSteer = FastMath.interpolateLinear(returnSpeed * tpf, currentSteer, 0f);
             }
 
-            if(!up && speedKmH > 0 && !down){
+            if (!up && speedKmH > 0 && !down) {
                 vehicle.brake(2f);
             }
 
-            
             // 3. Applica il valore interpolato al veicolo
             vehicle.steer(currentSteer);
+
+            if (speedKmH >= 270) {
+                vehicle.accelerate(0f);
+            } 
         }
     }
 
@@ -291,7 +286,7 @@ public class Main extends SimpleApplication implements ActionListener {
                 break;
             case "Reset":
                 if (isPressed) {
-                    vehicle.setPhysicsLocation(new Vector3f(-267, 10f, 0));
+                    vehicle.setPhysicsLocation(new Vector3f(-267, 10f, 20));
                     vehicle.setPhysicsRotation(new Matrix3f());
                     vehicle.setLinearVelocity(Vector3f.ZERO);
                     vehicle.setAngularVelocity(Vector3f.ZERO);
@@ -313,11 +308,6 @@ public class Main extends SimpleApplication implements ActionListener {
             vehicle.accelerate(accelerationForce);
             vehicle.brake(0f);
 
-            if(speedKmH >= 270){
-                vehicle.accelerate(0f);
-            }else{
-                vehicle.accelerate(accelerationForce);
-            }
         } else {
             vehicle.accelerate(0f);
         }
